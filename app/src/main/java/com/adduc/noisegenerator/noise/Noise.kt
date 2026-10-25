@@ -7,12 +7,15 @@
  * the bands are uncorrelated, their powers simply add: a slider's dB value
  * is exactly the level of that band, with no phase interaction between bands.
  *
- * A direct port of the desktop app's `noise.rs`.
+ * Ported from the desktop app's `noise.rs`, reworked to render in blocks
+ * rather than a sample at a time, which costs less CPU.
  */
 package com.adduc.noisegenerator.noise
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -39,6 +42,9 @@ private val BAND_Q = sqrt(2f)
 
 /** Variance of a uniform [-1, 1) white noise sample. */
 private const val WHITE_VARIANCE = 1f / 3f
+
+/** A gain this close to its target, relative to it, counts as there. */
+private const val SETTLED = 1e-4f
 
 fun bandLabel(index: Int): String {
     val f = BAND_FREQS[index]
@@ -78,8 +84,11 @@ private class BandPass(freq: Float, q: Float, sampleRate: Float) {
     private val b0: Float
     private val a1: Float
     private val a2: Float
-    private var z1 = 0f
-    private var z2 = 0f
+    // Filter state for the left and right channels.
+    private var l1 = 0f
+    private var l2 = 0f
+    private var r1 = 0f
+    private var r2 = 0f
 
     /** Output variance for unit-variance white input: Σh[n]². */
     val noiseGain: Float
@@ -100,12 +109,55 @@ private class BandPass(freq: Float, q: Float, sampleRate: Float) {
         }
     }
 
-    /** Transposed direct form II. The numerator is b0·(1 − z⁻²), so b1 = 0 and b2 = −b0. */
-    fun process(x: Float): Float {
-        val y = b0 * x + z1
-        z1 = z2 - a1 * y
-        z2 = -b0 * x - a2 * y
-        return y
+    /**
+     * Filters fresh noise from [left] and [right] and adds it into the
+     * interleaved stereo [out] for [frames] frames, with the gain gliding
+     * from [gain] toward [target] by [smoothing] per sample. Returns the
+     * gain reached.
+     *
+     * Working a whole block per band, rather than every band per sample,
+     * keeps the filter state in locals instead of fields. Each channel's
+     * output depends on its previous one, so doing both in one loop lets
+     * the CPU overlap the two instead of waiting on each in turn.
+     */
+    fun addTo(
+        out: FloatArray,
+        frames: Int,
+        left: XorShift32,
+        right: XorShift32,
+        gain: Float,
+        target: Float,
+        smoothing: Float,
+    ): Float {
+        // Once the glide is inaudibly close, finish it and skip the per-sample step.
+        val settled = abs(target - gain) <= SETTLED * target
+        var g = if (settled) target else gain
+        if (noiseGain == 0f) return g
+        var l1 = l1
+        var l2 = l2
+        var r1 = r1
+        var r2 = r2
+        var s = 0
+        for (n in 0 until frames) {
+            if (!settled) g += (target - g) * smoothing
+            // Transposed direct form II. The numerator is b0·(1 − z⁻²), so b1 = 0 and b2 = −b0.
+            val xl = left.nextFloat()
+            val xr = right.nextFloat()
+            val yl = b0 * xl + l1
+            val yr = b0 * xr + r1
+            l1 = l2 - a1 * yl
+            r1 = r2 - a1 * yr
+            l2 = -b0 * xl - a2 * yl
+            r2 = -b0 * xr - a2 * yr
+            out[s] += yl * g
+            out[s + 1] += yr * g
+            s += 2
+        }
+        this.l1 = l1
+        this.l2 = l2
+        this.r1 = r1
+        this.r2 = r2
+        return g
     }
 }
 
@@ -149,22 +201,33 @@ private class XorShift32(private var state: Int) {
         x = x xor (x ushr 17)
         x = x xor (x shl 5)
         state = x
-        // Map the unsigned value to [-1, 1)
-        return ((x.toLong() and 0xFFFF_FFFFL).toFloat() / 4_294_967_295f) * 2f - 1f
+        // The top 24 bits as a signed value, scaled to [-1, 1). Exact in a Float.
+        return (x shr 8) * (1f / (1 shl 23))
     }
 }
 
-class NoiseGenerator(seed: Int, sampleRate: Float) {
-    private val rng = XorShift32(if (seed == 0) 1 else seed)
-    private val bands = Array(BAND_COUNT) { BandPass(BAND_FREQS[it], BAND_Q, sampleRate) }
+/** One-pole smoothing coefficient for a ~20 ms glide, so changes don't click or "zipper". */
+fun smoothing(sampleRate: Float): Float = 1f - exp(-1f / (0.02f * sampleRate))
 
-    /** [gains] are linear amplitudes, as produced by [bandGains]. */
-    fun next(gains: FloatArray): Float {
-        var sum = 0f
+/**
+ * Stereo noise. [gains] are the starting linear band amplitudes, as
+ * produced by [bandGains]; later changes glide toward their new values.
+ */
+class NoiseGenerator(sampleRate: Float, gains: FloatArray) {
+    // Each channel has its own noise source: uncorrelated left/right noise
+    // sounds wide and enveloping instead of sitting in the middle.
+    private val left = XorShift32(0x9E37_79B9.toInt())
+    private val right = XorShift32(0x9E37_79B9.toInt() * 2)
+    private val bands = Array(BAND_COUNT) { BandPass(BAND_FREQS[it], BAND_Q, sampleRate) }
+    private val gains = gains.copyOf()
+    private val smoothing = smoothing(sampleRate)
+
+    /** Writes [frames] interleaved stereo frames into [out], with the band gains gliding toward [targets]. */
+    fun render(out: FloatArray, frames: Int, targets: FloatArray) {
+        out.fill(0f, 0, 2 * frames)
         for (i in 0 until BAND_COUNT) {
-            // Fresh random sample per band keeps the bands uncorrelated.
-            sum += bands[i].process(rng.nextFloat()) * gains[i]
+            // The bands draw from the same sources, but never the same sample, so they stay uncorrelated.
+            gains[i] = bands[i].addTo(out, frames, left, right, gains[i], targets[i], smoothing)
         }
-        return sum
     }
 }

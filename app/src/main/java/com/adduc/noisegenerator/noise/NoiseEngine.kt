@@ -11,10 +11,8 @@ import android.util.Log
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.locks.LockSupport
-import kotlin.math.exp
 
 private const val TAG = "NoiseEngine"
-private const val CHANNELS = 2
 
 /**
  * ~85 ms per write at 48 kHz, with [BUFFERED_WRITES] of them queued (~250 ms).
@@ -79,34 +77,22 @@ class NoiseEngine(bandDb: FloatArray, volume: Float) {
             return
         }
 
-        // One generator per channel with different seeds: uncorrelated left/right
-        // noise sounds wide and enveloping instead of sitting in the middle.
-        val generators = Array(CHANNELS) { ch ->
-            NoiseGenerator(0x9E37_79B9.toInt() * (ch + 1), sampleRate.toFloat())
-        }
-
-        // Gains are smoothed toward their targets with a one-pole filter (~20 ms
-        // time constant) so slider moves and play/pause don't click or "zipper".
-        val smoothing = 1f - exp(-1f / (0.02f * sampleRate))
-        var master = 0f
-        val variances = bandVariances(sampleRate.toFloat())
         val currentDb = FloatArray(BAND_COUNT)
         val wantedDb = FloatArray(BAND_COUNT)
         readBandDb(currentDb)
-        val targets = bandGains(currentDb, variances)
-        val gains = targets.copyOf()
+        val renderer = NoiseRenderer(sampleRate.toFloat(), currentDb, FRAMES_PER_WRITE)
         val buffer = FloatArray(FRAMES_PER_WRITE * CHANNELS)
         var trackPlaying = false
 
         while (!released) {
-            if (!playing && master < SILENT) {
+            if (!playing && renderer.master < SILENT) {
                 if (trackPlaying) {
                     // In streaming mode stop() plays out what's already buffered, so
                     // the tail of the fade isn't cut off.
                     track.stop()
                     trackPlaying = false
                 }
-                master = 0f
+                renderer.silence()
                 while (!playing && !released) LockSupport.park(this)
                 continue
             }
@@ -119,21 +105,14 @@ class NoiseEngine(bandDb: FloatArray, volume: Float) {
             readBandDb(wantedDb)
             if (!wantedDb.contentEquals(currentDb)) {
                 wantedDb.copyInto(currentDb)
-                bandGains(currentDb, variances, targets)
+                renderer.setBandDb(currentDb)
             }
             val volume = Float.fromBits(volume.get())
             // Squared for a more natural-feeling volume slider.
             val masterTarget =
                 if (playing) volume * volume * Float.fromBits(attenuation.get()) else 0f
 
-            var s = 0
-            repeat(FRAMES_PER_WRITE) {
-                master += (masterTarget - master) * smoothing
-                for (i in 0 until BAND_COUNT) gains[i] += (targets[i] - gains[i]) * smoothing
-                for (generator in generators) {
-                    buffer[s++] = (generator.next(gains) * master).coerceIn(-1f, 1f)
-                }
-            }
+            renderer.render(buffer, masterTarget)
             val written = track.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING)
             if (written < 0) {
                 Log.e(TAG, "audio write failed: $written")

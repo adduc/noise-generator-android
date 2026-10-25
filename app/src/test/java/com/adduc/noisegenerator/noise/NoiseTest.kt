@@ -15,14 +15,18 @@ class NoiseTest {
         for (sampleRate in listOf(44_100f, 48_000f)) {
             for (preset in Preset.entries) {
                 val gains = bandGains(preset.bandDb(), bandVariances(sampleRate))
-                val generator = NoiseGenerator(1234, sampleRate)
-                val n = 480_000
+                val generator = NoiseGenerator(sampleRate, gains)
+                val frames = 4800
+                val block = FloatArray(2 * frames)
+                val n = 100 * block.size
                 var sumSq = 0.0
                 var peak = 0f
-                repeat(n) {
-                    val s = generator.next(gains)
-                    sumSq += s.toDouble() * s
-                    peak = maxOf(peak, abs(s))
+                repeat(n / block.size) {
+                    generator.render(block, frames, gains)
+                    for (s in block) {
+                        sumSq += s.toDouble() * s
+                        peak = maxOf(peak, abs(s))
+                    }
                 }
                 val rms = sqrt(sumSq / n).toFloat()
                 assertTrue("$preset at $sampleRate: rms $rms", abs(rms - TARGET_RMS) < 0.1f * TARGET_RMS)
