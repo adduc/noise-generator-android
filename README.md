@@ -27,6 +27,9 @@ and Media3.
 - **Behaves around other audio:** pauses for phone calls and resumes after,
   lets the system duck it under notifications, stops when another media app
   starts, and pauses when headphones are unplugged.
+- **Mix with other audio** (in the ⋮ menu): keep the noise playing under
+  music or podcasts instead of pausing for them. In this mode the app doesn't
+  hold audio focus, so it isn't told about phone calls either.
 - **Sleep timer:** stop after 15 minutes to 2 hours, fading out over the last
   30 seconds.
 - **Remembers your settings:** EQ, volume and the selected preset.
