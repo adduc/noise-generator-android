@@ -302,16 +302,7 @@ private fun VolumeSlider(volume: Float, onChange: (Float) -> Unit) {
 @Composable
 private fun Transport(state: PlayerState, onTogglePlay: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Button(onClick = onTogglePlay, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-            val (icon, label) = if (state.playing) {
-                R.drawable.ic_pause to R.string.pause
-            } else {
-                R.drawable.ic_play to R.string.play
-            }
-            Icon(painterResource(icon), contentDescription = null, Modifier.size(28.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
-        }
+        // Above the button, so the button stays put at the bottom when a timer starts.
         state.sleepTimerEnd?.let { end ->
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             val remaining by produceState(end - SystemClock.elapsedRealtime(), end) {
@@ -327,9 +318,19 @@ private fun Transport(state: PlayerState, onTogglePlay: () -> Unit) {
             val totalSeconds = (remaining.coerceAtLeast(0) + 999) / 1000
             Text(
                 stringResource(R.string.sleep_timer_remaining, totalSeconds / 60, totalSeconds % 60),
-                Modifier.padding(top = 8.dp),
+                Modifier.padding(bottom = 8.dp),
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+        Button(onClick = onTogglePlay, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+            val (icon, label) = if (state.playing) {
+                R.drawable.ic_pause to R.string.pause
+            } else {
+                R.drawable.ic_play to R.string.play
+            }
+            Icon(painterResource(icon), contentDescription = null, Modifier.size(28.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
         }
     }
 }
