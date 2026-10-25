@@ -38,6 +38,7 @@ private const val BUILTIN_PRESET_KEY = "builtin_preset"
 private const val USER_PRESET_KEY = "user_preset"
 private const val VOLUME_KEY = "volume"
 private const val DEFAULT_VOLUME = 0.5f
+private const val MIX_KEY = "mix_with_other_audio"
 
 /** How long the sleep timer takes to fade out before pausing. */
 private const val SLEEP_FADE_MS = 30_000L
@@ -53,6 +54,8 @@ data class PlayerState(
     val userPresets: List<String>,
     /** When the sleep timer stops playback, in [SystemClock.elapsedRealtime] millis. */
     val sleepTimerEnd: Long? = null,
+    /** Play alongside other apps' audio instead of taking audio focus. */
+    val mixWithOthers: Boolean = false,
 ) {
     val title: String get() = current.title
 }
@@ -103,9 +106,7 @@ class NoiseController(context: Context) {
     fun setPlaying(playing: Boolean) {
         if (playing == state.value.playing) return
         if (playing) {
-            if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                return
-            }
+            if (!state.value.mixWithOthers && !requestFocus()) return
         } else {
             audioManager.abandonAudioFocusRequest(focusRequest)
             cancelSleepTimer()
@@ -115,6 +116,27 @@ class NoiseController(context: Context) {
     }
 
     fun toggle() = setPlaying(!state.value.playing)
+
+    private fun requestFocus() =
+        audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+
+    /**
+     * Mixing means not holding audio focus at all: other apps neither pause us
+     * nor get paused by us. (Holding focus and ignoring its loss doesn't work;
+     * since Android 12 the system fades out whoever loses focus.) The catch is
+     * that without focus we also hear nothing about phone calls.
+     */
+    fun setMixWithOthers(mix: Boolean) {
+        if (mix == state.value.mixWithOthers) return
+        update { it.copy(mixWithOthers = mix) }
+        if (!state.value.playing) return
+        if (mix) {
+            resumeOnFocusGain = false
+            audioManager.abandonAudioFocusRequest(focusRequest)
+        } else if (!requestFocus()) {
+            setPlaying(false)
+        }
+    }
 
     private fun startOrPause(playing: Boolean) {
         val engine = engine ?: state.value.let { s ->
@@ -272,12 +294,14 @@ class NoiseController(context: Context) {
             bandDb = bandDb,
             current = current,
             userPresets = library.names(),
+            mixWithOthers = prefs.getBoolean(MIX_KEY, false),
         )
     }
 
     private fun save(state: PlayerState) = prefs.edit {
         state.bandDb.forEachIndexed { band, db -> putFloat(bandKey(band), db) }
         putFloat(VOLUME_KEY, state.volume)
+        putBoolean(MIX_KEY, state.mixWithOthers)
         remove(BUILTIN_PRESET_KEY)
         remove(USER_PRESET_KEY)
         when (val current = state.current) {

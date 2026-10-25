@@ -17,6 +17,9 @@
     <string name="cancel">Cancel</string>
     <string name="preset_name">Name</string>
     <string name="preset_exists">A preset with this name already exists</string>
+    <string name="more_options">More options</string>
+    <string name="mix_with_other_audio">Mix with other audio</string>
+    <string name="mix_with_other_audio_summary">Keep playing alongside music and other apps instead of pausing for them</string>
     <string name="sleep_timer">Sleep timer</string>
     <plurals name="sleep_timer_minutes">
         <item quantity="one">%1$d minute</item>

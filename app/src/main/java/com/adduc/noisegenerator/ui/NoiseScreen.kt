@@ -18,8 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -88,6 +92,7 @@ fun NoiseScreen(state: PlayerState, controller: NoiseController, onTogglePlay: (
                     IconButton(onClick = { dialog = Dialog.SleepTimer }, enabled = state.playing) {
                         Icon(painterResource(R.drawable.ic_timer), stringResource(R.string.sleep_timer))
                     }
+                    OverflowMenu(state.mixWithOthers, controller::setMixWithOthers)
                 },
             )
         },
@@ -167,6 +172,31 @@ fun NoiseScreen(state: PlayerState, controller: NoiseController, onTogglePlay: (
                 dialog = Dialog.None
                 controller.setSleepTimer(minutes)
             },
+        )
+    }
+}
+
+@Composable
+private fun OverflowMenu(mixWithOthers: Boolean, onMixChange: (Boolean) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    IconButton(onClick = { expanded = true }) {
+        Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more_options))
+    }
+    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenuItem(
+            text = {
+                Column {
+                    Text(stringResource(R.string.mix_with_other_audio))
+                    Text(
+                        stringResource(R.string.mix_with_other_audio_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            trailingIcon = { Checkbox(checked = mixWithOthers, onCheckedChange = null) },
+            onClick = { onMixChange(!mixWithOthers) },
+            modifier = Modifier.widthIn(max = 320.dp),
         )
     }
 }
