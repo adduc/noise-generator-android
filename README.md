@@ -69,6 +69,22 @@ You need the Android SDK (set `sdk.dir` in `local.properties` or
 ./gradlew lintDebug
 ```
 
+`./gradlew build` also builds `app/build/outputs/apk/release/app-release.apk`
+(minified). It's signed with your debug key unless you create a
+`keystore.properties` next to `settings.gradle.kts`:
+
+```properties
+storeFile=release.jks
+storePassword=…
+keyAlias=noise
+keyPassword=…
+```
+
+Android only lets you install an update signed with the same key as the
+installed app, so switching between the debug key and your own key means
+uninstalling first (`adb uninstall com.adduc.noisegenerator`), which clears
+your presets.
+
 Requires Android 8.0 (API 26) or newer.
 
 ## License
