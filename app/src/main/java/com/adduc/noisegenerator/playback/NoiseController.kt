@@ -43,6 +43,9 @@ private const val MIX_KEY = "mix_with_other_audio"
 /** How long the sleep timer takes to fade out before pausing. */
 private const val SLEEP_FADE_MS = 30_000L
 
+/** How long slider changes wait before being written to the settings. */
+private const val SAVE_DELAY_MS = 500L
+
 private fun bandKey(band: Int) = "band_$band"
 
 data class PlayerState(
@@ -76,6 +79,7 @@ class NoiseController(context: Context) {
     /** Created on first play, so just opening the app doesn't claim audio output. */
     private var engine: NoiseEngine? = null
     private var sleepJob: Job? = null
+    private var saveJob: Job? = null
 
     /** Paused by a transient focus loss (e.g. a phone call), to resume when it ends. */
     private var resumeOnFocusGain = false
@@ -166,13 +170,13 @@ class NoiseController(context: Context) {
     fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
         engine?.setVolume(clamped)
-        update { it.copy(volume = clamped) }
+        updateDeferred { it.copy(volume = clamped) }
     }
 
     /** A slider moved by hand: the EQ no longer matches any preset. */
     fun setBandDb(band: Int, db: Float) {
         engine?.setBandDb(band, db)
-        update { s ->
+        updateDeferred { s ->
             s.copy(bandDb = s.bandDb.toMutableList().also { it[band] = db }, current = null)
         }
     }
@@ -270,7 +274,31 @@ class NoiseController(context: Context) {
 
     private fun update(change: (PlayerState) -> PlayerState) {
         _state.update(change)
+        saveJob?.cancel()
+        saveJob = null
         save(state.value)
+    }
+
+    /** Writes a deferred save now, e.g. before the app may be killed. */
+    fun flushSave() {
+        if (saveJob == null) return
+        saveJob?.cancel()
+        saveJob = null
+        save(state.value)
+    }
+
+    /**
+     * Like [update], but saves once things settle. A slider drag changes state
+     * on every touch event, and each save rewrites the settings file.
+     */
+    private fun updateDeferred(change: (PlayerState) -> PlayerState) {
+        _state.update(change)
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(SAVE_DELAY_MS)
+            saveJob = null
+            save(state.value)
+        }
     }
 
     private fun load(): PlayerState {

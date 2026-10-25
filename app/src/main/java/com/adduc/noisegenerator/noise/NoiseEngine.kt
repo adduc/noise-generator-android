@@ -15,7 +15,15 @@ import kotlin.math.exp
 
 private const val TAG = "NoiseEngine"
 private const val CHANNELS = 2
-private const val FRAMES_PER_WRITE = 1024
+
+/**
+ * ~85 ms per write at 48 kHz, with [BUFFERED_WRITES] of them queued (~250 ms).
+ * Large writes let the CPU sleep between them; the cost is that slider,
+ * volume and pause changes reach the speaker that much later, which is fine
+ * for steady noise.
+ */
+private const val FRAMES_PER_WRITE = 4096
+private const val BUFFERED_WRITES = 3
 
 /** Below this master gain a fade-out counts as finished. */
 private const val SILENT = 1e-4f
@@ -151,8 +159,13 @@ class NoiseEngine(bandDb: FloatArray, volume: Float) {
         return AudioTrack.Builder()
             .setAudioAttributes(AUDIO_ATTRIBUTES)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(minBuffer, 2 * FRAMES_PER_WRITE * CHANNELS * Float.SIZE_BYTES))
+            .setBufferSizeInBytes(
+                maxOf(minBuffer, BUFFERED_WRITES * FRAMES_PER_WRITE * CHANNELS * Float.SIZE_BYTES),
+            )
             .setTransferMode(AudioTrack.MODE_STREAM)
+            // Latency doesn't matter for noise, so ask for the deep-buffer output,
+            // which mixes in large periods and lets the CPU sleep in between.
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_POWER_SAVING)
             .build()
     }
 

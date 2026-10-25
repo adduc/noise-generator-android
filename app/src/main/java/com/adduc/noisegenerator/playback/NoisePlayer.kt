@@ -14,6 +14,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.adduc.noisegenerator.presets.CUSTOM_TITLE
 import com.adduc.noisegenerator.presets.PresetRef
@@ -39,8 +41,15 @@ class NoisePlayer(private val controller: NoiseController) : SimpleBasePlayer(Lo
     private val scope = MainScope()
 
     init {
-        // Changes made in the app (sliders, presets) reach the session and notification.
-        scope.launch { controller.state.collect { invalidateState() } }
+        // Changes made in the app (play/pause, presets) reach the session and
+        // notification. Only what the session shows counts: slider drags would
+        // otherwise push a new state to every controller on each touch event.
+        scope.launch {
+            controller.state
+                .map { Triple(it.playing, it.current, it.userPresets) }
+                .distinctUntilChanged()
+                .collect { invalidateState() }
+        }
     }
 
     private fun playlist(): List<Pair<PresetRef?, MediaItem>> {

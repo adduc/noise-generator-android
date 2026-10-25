@@ -40,6 +40,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Sliders save after a short delay; don't lose a last change if the app is killed.
+        controller.flushSave()
         mediaController?.let(MediaController::releaseFuture)
         mediaController = null
         super.onStop()
