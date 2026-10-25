@@ -57,6 +57,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.adduc.noisegenerator.R
@@ -310,10 +313,15 @@ private fun Transport(state: PlayerState, onTogglePlay: () -> Unit) {
             Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
         }
         state.sleepTimerEnd?.let { end ->
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
             val remaining by produceState(end - SystemClock.elapsedRealtime(), end) {
-                while (true) {
-                    value = end - SystemClock.elapsedRealtime()
-                    delay(1000)
+                // Only tick while visible, so a running timer doesn't wake the app every
+                // second with the screen off. The controller times the actual pause.
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    while (true) {
+                        value = end - SystemClock.elapsedRealtime()
+                        delay(1000)
+                    }
                 }
             }
             val totalSeconds = (remaining.coerceAtLeast(0) + 999) / 1000

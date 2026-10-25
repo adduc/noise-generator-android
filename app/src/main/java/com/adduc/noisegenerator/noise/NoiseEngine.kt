@@ -46,10 +46,9 @@ class NoiseEngine(bandDb: FloatArray, volume: Float) {
 
     @Volatile private var playing = false
     @Volatile private var released = false
-    private val thread = Thread(::run, "noise-render").apply {
-        priority = Thread.MAX_PRIORITY
-        start()
-    }
+    // Default priority is enough with ~250 ms buffered, and doesn't ask the
+    // scheduler for the faster, hungrier CPU cores.
+    private val thread = Thread(::run, "noise-render").apply { start() }
 
     fun setBandDb(band: Int, db: Float) = bandDb.set(band, db.toRawBits())
 
