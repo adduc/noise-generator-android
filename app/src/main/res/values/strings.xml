@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Noise Generator</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="volume">Volume</string>
+    <string name="save">Save</string>
+    <string name="save_preset">Save as preset</string>
+    <string name="save_failed">Couldn’t save presets</string>
+    <string name="rename">Rename</string>
+    <string name="rename_preset">Rename preset</string>
+    <string name="delete">Delete</string>
+    <string name="delete_preset_title">Delete “%1$s”?</string>
+    <string name="replace">Replace</string>
+    <string name="replace_preset_title">Replace “%1$s”?</string>
+    <string name="replace_preset_message">A preset with this name already exists. Saving will replace its EQ.</string>
+    <string name="cancel">Cancel</string>
+    <string name="preset_name">Name</string>
+    <string name="preset_exists">A preset with this name already exists</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <plurals name="sleep_timer_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <string name="sleep_timer_off">Turn off</string>
+    <string name="sleep_timer_remaining">Stopping in %1$d:%2$02d</string>
+</resources>

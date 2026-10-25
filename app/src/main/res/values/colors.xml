@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Midpoint of the desktop icon's face gradient. -->
+    <color name="ic_launcher_background">#FF2A2E49</color>
+</resources>
