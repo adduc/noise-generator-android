@@ -1,6 +1,6 @@
 # Noise Generator for Android
 
-An Android port of the [GTK desktop Noise Generator](../white-noise-generator):
+An Android port of the [GTK desktop Noise Generator](https://github.com/adduc/noise-generator-gtk):
 continuous background noise shaped with a 10-band equalizer, with one-click
 presets for the classic noise colors. Written in Kotlin with Jetpack Compose
 and Media3.
