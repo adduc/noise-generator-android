@@ -17,7 +17,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import com.adduc.noisegenerator.presets.CUSTOM_TITLE
 import com.adduc.noisegenerator.presets.PresetRef
 import com.adduc.noisegenerator.presets.presetCycle
 
@@ -41,12 +40,12 @@ class NoisePlayer(private val controller: NoiseController) : SimpleBasePlayer(Lo
     private val scope = MainScope()
 
     init {
-        // Changes made in the app (play/pause, presets) reach the session and
-        // notification. Only what the session shows counts: slider drags would
-        // otherwise push a new state to every controller on each touch event.
+        // Changes made in the app (play/pause, presets, tones) reach the session
+        // and notification. Only what the session shows counts: slider drags
+        // would otherwise push a new state to every controller on each touch event.
         scope.launch {
             controller.state
-                .map { Triple(it.playing, it.current, it.userPresets) }
+                .map { listOf(it.playing, it.current, it.userPresets, it.title) }
                 .distinctUntilChanged()
                 .collect { invalidateState() }
         }
@@ -55,7 +54,8 @@ class NoisePlayer(private val controller: NoiseController) : SimpleBasePlayer(Lo
     private fun playlist(): List<Pair<PresetRef?, MediaItem>> {
         val s = controller.state.value
         val presets = presetCycle(s.userPresets).map { it to mediaItem(it.mediaId, it.title) }
-        return if (s.current == null) presets + (null to mediaItem(CUSTOM_ID, CUSTOM_TITLE)) else presets
+        // A custom EQ or a tone between the colors: one extra item, titled for what's playing.
+        return if (s.current == null) presets + (null to mediaItem(CUSTOM_ID, s.title)) else presets
     }
 
     /** The item for what's playing now, for playback resumption. */

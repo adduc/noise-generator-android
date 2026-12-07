@@ -35,10 +35,11 @@ private const val SILENT = 1e-4f
  * stopped once a pause has faded out and the thread parks until the next
  * play, so a paused app costs no CPU or audio-hardware wakeups.
  */
-class NoiseEngine(bandDb: FloatArray, volume: Float) {
+class NoiseEngine(setting: Setting, volume: Float) {
     private val bandDb = AtomicIntegerArray(BAND_COUNT).apply {
-        for (i in 0 until BAND_COUNT) set(i, bandDb[i].toRawBits())
+        for (i in 0 until BAND_COUNT) set(i, setting.bandDb[i].toRawBits())
     }
+    private val sound = AtomicInteger(setting.sound.code)
     private val volume = AtomicInteger(volume.coerceIn(0f, 1f).toRawBits())
 
     /** Extra gain on top of the volume, for the sleep timer's fade-out. */
@@ -51,6 +52,9 @@ class NoiseEngine(bandDb: FloatArray, volume: Float) {
     private val thread = Thread(::run, "noise-render").apply { start() }
 
     fun setBandDb(band: Int, db: Float) = bandDb.set(band, db.toRawBits())
+
+    /** Switches to [sound], crossfading. Set the band levels first when switching to the custom EQ. */
+    fun setSound(sound: Sound) = this.sound.set(sound.code)
 
     fun setVolume(volume: Float) = this.volume.set(volume.coerceIn(0f, 1f).toRawBits())
 
@@ -79,7 +83,17 @@ class NoiseEngine(bandDb: FloatArray, volume: Float) {
         val currentDb = FloatArray(BAND_COUNT)
         val wantedDb = FloatArray(BAND_COUNT)
         readBandDb(currentDb)
-        val renderer = NoiseRenderer(sampleRate.toFloat(), currentDb, FRAMES_PER_WRITE)
+        // The playing sound is designed now; the rest in the background, so
+        // switching to them later doesn't hold up a block.
+        val bank = SoundBank(sampleRate.toFloat())
+        val renderer = NoiseRenderer(
+            sampleRate.toFloat(), Sound.fromCode(sound.get()), currentDb.toList(), FRAMES_PER_WRITE, bank,
+        )
+        Thread(bank::designAll, "noise-design").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+            start()
+        }
         val buffer = FloatArray(FRAMES_PER_WRITE * CHANNELS)
         var trackPlaying = false
 
@@ -104,8 +118,9 @@ class NoiseEngine(bandDb: FloatArray, volume: Float) {
             readBandDb(wantedDb)
             if (!wantedDb.contentEquals(currentDb)) {
                 wantedDb.copyInto(currentDb)
-                renderer.setBandDb(currentDb)
+                renderer.setBandDb(currentDb.asList())
             }
+            renderer.setSound(Sound.fromCode(sound.get()))
             val volume = Float.fromBits(volume.get())
             // Squared for a more natural-feeling volume slider.
             val masterTarget =

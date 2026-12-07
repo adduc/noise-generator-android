@@ -21,15 +21,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.adduc.noisegenerator.noise.BAND_COUNT
-import com.adduc.noisegenerator.noise.MAX_DB
-import com.adduc.noisegenerator.noise.MIN_DB
 import com.adduc.noisegenerator.noise.NoiseEngine
 import com.adduc.noisegenerator.noise.Preset
+import com.adduc.noisegenerator.noise.Setting
+import com.adduc.noisegenerator.noise.Sound
+import com.adduc.noisegenerator.noise.bandLabel
+import com.adduc.noisegenerator.noise.formatSlope
 import com.adduc.noisegenerator.presets.PresetLibrary
 import com.adduc.noisegenerator.presets.PresetRef
 import com.adduc.noisegenerator.presets.RenameResult
 import com.adduc.noisegenerator.presets.presetCycle
 import com.adduc.noisegenerator.presets.stepPreset
+import com.adduc.noisegenerator.presets.storedBands
+import com.adduc.noisegenerator.presets.storedSetting
+import com.adduc.noisegenerator.presets.storedSound
 import com.adduc.noisegenerator.presets.title
 import java.io.File
 import java.io.IOException
@@ -39,6 +44,9 @@ private const val USER_PRESET_KEY = "user_preset"
 private const val VOLUME_KEY = "volume"
 private const val DEFAULT_VOLUME = 0.5f
 private const val MIX_KEY = "mix_with_other_audio"
+private const val SOUND_KEY = "sound"
+private const val TONE_KEY = "tone"
+private const val EQ_EXPANDED_KEY = "eq_expanded"
 
 /** How long the sleep timer takes to fade out before pausing. */
 private const val SLEEP_FADE_MS = 30_000L
@@ -46,21 +54,36 @@ private const val SLEEP_FADE_MS = 30_000L
 /** How long slider changes wait before being written to the settings. */
 private const val SAVE_DELAY_MS = 500L
 
-private fun bandKey(band: Int) = "band_$band"
+/** Named by frequency, like the desktop app's: band_16, band_31, … band_16k. */
+private fun bandKey(band: Int) = "band_${bandLabel(band)}"
+
+/** Keys from before the colors had their own generators: ten bands by index, 31 Hz first. */
+private fun legacyBandKey(band: Int) = "band_$band"
+private const val LEGACY_BAND_COUNT = 10
 
 data class PlayerState(
     val playing: Boolean,
     val volume: Float,
-    val bandDb: List<Float>,
-    /** The preset the sliders match, or null for a custom EQ. */
+    /** What's playing, and the equalizer settings shown for it. */
+    val setting: Setting,
+    /** The preset playing, or null for a custom EQ or a tone between the colors. */
     val current: PresetRef?,
     val userPresets: List<String>,
     /** When the sleep timer stops playback, in [SystemClock.elapsedRealtime] millis. */
     val sleepTimerEnd: Long? = null,
     /** Play alongside other apps' audio instead of taking audio focus. */
     val mixWithOthers: Boolean = false,
+    /** Whether the equalizer is showing. */
+    val eqExpanded: Boolean = false,
 ) {
-    val title: String get() = current.title
+    val bandDb: List<Float> get() = setting.bandDb
+
+    /** The preset's title, or e.g. "−4 dB/octave noise" for a tone between the named colors. */
+    val title: String
+        get() {
+            val sound = setting.sound
+            return if (current == null && sound is Sound.Tone) "${formatSlope(sound.slope)} noise" else current.title
+        }
 }
 
 /**
@@ -144,7 +167,7 @@ class NoiseController(context: Context) {
 
     private fun startOrPause(playing: Boolean) {
         val engine = engine ?: state.value.let { s ->
-            NoiseEngine(s.bandDb.toFloatArray(), s.volume).also { engine = it }
+            NoiseEngine(s.setting, s.volume).also { engine = it }
         }
         engine.setPlaying(playing)
         _state.update { it.copy(playing = playing) }
@@ -173,20 +196,42 @@ class NoiseController(context: Context) {
         updateDeferred { it.copy(volume = clamped) }
     }
 
-    /** A slider moved by hand: the EQ no longer matches any preset. */
+    /**
+     * An equalizer slider moved by hand: the custom EQ takes over, starting
+     * from the levels shown, and the sound no longer matches any preset.
+     */
     fun setBandDb(band: Int, db: Float) {
-        engine?.setBandDb(band, db)
-        updateDeferred { s ->
-            s.copy(bandDb = s.bandDb.toMutableList().also { it[band] = db }, current = null)
-        }
+        val bandDb = state.value.bandDb.toMutableList().also { it[band] = db }
+        playSetting(Setting.of(Sound.Custom, bandDb))
+        updateDeferred { it.copy(setting = Setting.of(Sound.Custom, bandDb), current = null) }
     }
 
-    /** Sets the sliders to a preset. Returns false if a user preset is gone. */
+    /** The tone slider moved: a color if one sits at [slope], otherwise a tone between them. */
+    fun setTone(slope: Float) {
+        val preset = Preset.fromSlope(slope)
+        val setting = preset?.setting ?: Setting.of(Sound.Tone(slope))
+        val current = preset?.let { PresetRef.Builtin(it) }
+        // A drag reports every touch event; only a new position changes anything.
+        if (setting == state.value.setting && current == state.value.current) return
+        playSetting(setting)
+        updateDeferred { it.copy(setting = setting, current = current) }
+    }
+
+    /** Plays a preset. Returns false if a user preset is gone. */
     fun apply(preset: PresetRef): Boolean {
-        val bandDb = presetBandDb(preset) ?: return false
-        bandDb.forEachIndexed { band, db -> engine?.setBandDb(band, db) }
-        update { it.copy(bandDb = bandDb.toList(), current = preset) }
+        val setting = presetSetting(preset) ?: return false
+        playSetting(setting)
+        update { it.copy(setting = setting, current = preset) }
         return true
+    }
+
+    fun setEqExpanded(expanded: Boolean) = update { it.copy(eqExpanded = expanded) }
+
+    /** Hands [setting] to the engine: the levels first, so the custom EQ starts with them. */
+    private fun playSetting(setting: Setting) {
+        val engine = engine ?: return
+        setting.bandDb.forEachIndexed { band, db -> engine.setBandDb(band, db) }
+        engine.setSound(setting.sound)
     }
 
     fun nextPreset() = stepPreset(1)
@@ -198,10 +243,10 @@ class NoiseController(context: Context) {
         apply(stepPreset(presetCycle(s.userPresets), s.current, delta))
     }
 
-    /** Saves the current EQ under [name], replacing any preset already called that. */
+    /** Saves the current sound under [name], replacing any preset already called that. */
     fun savePreset(name: String): Boolean {
         try {
-            library.save(name, state.value.bandDb.toFloatArray())
+            library.save(name, state.value.setting)
         } catch (e: IOException) {
             return false
         }
@@ -266,9 +311,9 @@ class NoiseController(context: Context) {
         _state.update { it.copy(sleepTimerEnd = null) }
     }
 
-    /** A preset's levels, or null if it's a user preset that no longer exists. */
-    private fun presetBandDb(preset: PresetRef): FloatArray? = when (preset) {
-        is PresetRef.Builtin -> preset.preset.bandDb()
+    /** A preset's setting, or null if it's a user preset that no longer exists. */
+    private fun presetSetting(preset: PresetRef): Setting? = when (preset) {
+        is PresetRef.Builtin -> preset.preset.setting
         is PresetRef.User -> library.get(preset.name)
     }
 
@@ -302,9 +347,13 @@ class NoiseController(context: Context) {
     }
 
     private fun load(): PlayerState {
-        val firstRun = !prefs.contains(bandKey(0))
-        val bandDb = List(BAND_COUNT) { band ->
-            prefs.getFloat(bandKey(band), 0f).takeIf { it.isFinite() }?.coerceIn(MIN_DB, MAX_DB) ?: 0f
+        val legacy = !prefs.contains(SOUND_KEY) && prefs.contains(legacyBandKey(0))
+        val firstRun = !prefs.contains(SOUND_KEY) && !legacy
+        fun band(key: String) = prefs.getFloat(key, 0f)
+        val bands = if (legacy) {
+            List(LEGACY_BAND_COUNT) { band(legacyBandKey(it)) }
+        } else {
+            List(BAND_COUNT) { band(bandKey(it)) }
         }
         val volume = prefs.getFloat(VOLUME_KEY, DEFAULT_VOLUME)
             .takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: DEFAULT_VOLUME
@@ -313,21 +362,35 @@ class NoiseController(context: Context) {
             else -> prefs.getString(BUILTIN_PRESET_KEY, null)?.let(Preset::fromLabel)?.let(PresetRef::Builtin)
                 ?: prefs.getString(USER_PRESET_KEY, null)?.let(PresetRef::User)
         }
-        // Only trust the remembered preset if the sliders still match it: the
-        // preset may have been edited or deleted since.
-        val current = saved?.takeIf { presetBandDb(it)?.toList() == bandDb }
+        val tone = if (prefs.contains(TONE_KEY)) prefs.getFloat(TONE_KEY, 0f) else null
+        val setting = when {
+            firstRun -> Setting.DEFAULT
+            // Older settings only had the EQ, which approximated the colors: play the color itself.
+            legacy && saved is PresetRef.Builtin -> saved.preset.setting
+            else -> storedSetting(prefs.getString(SOUND_KEY, null), tone, bands)
+                ?: Setting.of(Sound.Custom, storedBands(bands) ?: List(BAND_COUNT) { 0f })
+        }
+        // Only trust the remembered preset if it still plays this: the preset
+        // may have been edited or deleted since.
+        val current = saved?.takeIf { presetSetting(it) == setting }
         return PlayerState(
             playing = false,
             volume = volume,
-            bandDb = bandDb,
+            setting = setting,
             current = current,
             userPresets = library.names(),
             mixWithOthers = prefs.getBoolean(MIX_KEY, false),
+            eqExpanded = prefs.getBoolean(EQ_EXPANDED_KEY, false),
         )
     }
 
     private fun save(state: PlayerState) = prefs.edit {
+        val sound = state.setting.sound
+        putString(SOUND_KEY, storedSound(state.setting))
+        if (sound is Sound.Tone) putFloat(TONE_KEY, sound.slope) else remove(TONE_KEY)
         state.bandDb.forEachIndexed { band, db -> putFloat(bandKey(band), db) }
+        for (band in 0 until LEGACY_BAND_COUNT) remove(legacyBandKey(band))
+        putBoolean(EQ_EXPANDED_KEY, state.eqExpanded)
         putFloat(VOLUME_KEY, state.volume)
         putBoolean(MIX_KEY, state.mixWithOthers)
         remove(BUILTIN_PRESET_KEY)
