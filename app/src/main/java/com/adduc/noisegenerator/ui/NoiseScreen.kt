@@ -47,6 +47,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -65,9 +68,17 @@ import kotlinx.coroutines.launch
 import com.adduc.noisegenerator.R
 import com.adduc.noisegenerator.noise.BAND_COUNT
 import com.adduc.noisegenerator.noise.MAX_DB
+import com.adduc.noisegenerator.noise.MAX_SLOPE
 import com.adduc.noisegenerator.noise.MIN_DB
+import com.adduc.noisegenerator.noise.MIN_SLOPE
 import com.adduc.noisegenerator.noise.Preset
+import com.adduc.noisegenerator.noise.SLOPE_COUNT
+import com.adduc.noisegenerator.noise.Setting
+import com.adduc.noisegenerator.noise.Sound
 import com.adduc.noisegenerator.noise.bandLabel
+import com.adduc.noisegenerator.noise.formatSlope
+import com.adduc.noisegenerator.noise.nearestSlope
+import com.adduc.noisegenerator.noise.snapSlope
 import com.adduc.noisegenerator.playback.NoiseController
 import com.adduc.noisegenerator.playback.PlayerState
 import com.adduc.noisegenerator.presets.PresetRef
@@ -111,28 +122,45 @@ fun NoiseScreen(state: PlayerState, controller: NoiseController, onTogglePlay: (
                     onDelete = { dialog = Dialog.Delete },
                 )
             }
+            val tone: @Composable ColumnScope.() -> Unit = {
+                ToneSlider(state.setting, controller::setTone)
+                EqualizerHeader(state.eqExpanded, controller::setEqExpanded)
+            }
             val transport: @Composable ColumnScope.() -> Unit = {
                 VolumeSlider(state.volume, controller::setVolume)
                 Transport(state, onTogglePlay)
             }
             if (maxWidth > maxHeight && maxWidth >= 600.dp) {
-                // Landscape and tablets: EQ on the left, everything else on the right.
-                Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Equalizer(state.bandDb, controller::setBandDb, Modifier.weight(1f).fillMaxHeight())
-                    Column(Modifier.width(320.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                // Landscape and tablets: the controls on the left, the equalizer
+                // (when open) beside them rather than squeezed underneath.
+                Row(Modifier.fillMaxSize().padding(vertical = 8.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         presets()
+                        tone()
                         Spacer(Modifier.weight(1f))
                         transport()
+                    }
+                    if (state.eqExpanded) {
+                        Equalizer(
+                            state.bandDb,
+                            controller::setBandDb,
+                            Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp),
+                        )
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     presets()
-                    Equalizer(
-                        state.bandDb,
-                        controller::setBandDb,
-                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp),
-                    )
+                    tone()
+                    if (state.eqExpanded) {
+                        Equalizer(
+                            state.bandDb,
+                            controller::setBandDb,
+                            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
                     transport()
                 }
             }
@@ -237,6 +265,78 @@ private fun PresetActions(state: PlayerState, onSave: () -> Unit, onRename: () -
         } else {
             OutlinedButton(onClick = onSave) { Text(stringResource(R.string.save_preset)) }
         }
+    }
+}
+
+/** Labels under the tone slider, at the colors' slopes. */
+private val TONE_MARKS = Preset.entries.mapNotNull { preset -> preset.slope?.let { it to preset.label } }
+
+/**
+ * The tone from deep to bright, in dB/octave. It shows the nearest slope for
+ * grey, green or a custom EQ, dimmed, and moving it plays that slope.
+ */
+@Composable
+private fun ToneSlider(setting: Setting, onChange: (Float) -> Unit) {
+    val sound = setting.sound
+    val caption = when (sound) {
+        is Sound.Tone -> formatSlope(sound.slope)
+        Sound.Grey -> stringResource(R.string.grey_curve)
+        Sound.Green -> stringResource(R.string.green_curve)
+        Sound.Custom -> stringResource(R.string.custom_eq)
+    }
+    val slope = (sound as? Sound.Tone)?.slope ?: nearestSlope(setting.bandDb)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.tone), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            Text(caption, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // Dimmed while it doesn't describe the sound, but still usable.
+        Column(Modifier.alpha(if (sound is Sound.Tone) 1f else 0.55f)) {
+            Slider(
+                value = slope,
+                onValueChange = { onChange(snapSlope(it)) },
+                valueRange = MIN_SLOPE..MAX_SLOPE,
+                // Whole dB/octave: the ends plus the positions between them.
+                steps = SLOPE_COUNT - 2,
+                modifier = Modifier.semantics { contentDescription = caption },
+            )
+            ToneMarks()
+        }
+    }
+}
+
+/** The color names, each centred under its point on the slider (and kept inside the edges). */
+@Composable
+private fun ToneMarks() {
+    Layout(
+        content = {
+            for ((_, label) in TONE_MARKS) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0)) }
+        val width = constraints.maxWidth
+        layout(width, placeables.maxOfOrNull { it.height } ?: 0) {
+            placeables.forEachIndexed { i, placeable ->
+                val fraction = (TONE_MARKS[i].first - MIN_SLOPE) / (MAX_SLOPE - MIN_SLOPE)
+                val x = (fraction * width - placeable.width / 2f).roundToInt()
+                placeable.place(x.coerceIn(0, width - placeable.width), 0)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EqualizerHeader(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
+    TextButton(onClick = { onExpandedChange(!expanded) }, Modifier.padding(horizontal = 4.dp)) {
+        Icon(
+            painterResource(R.drawable.ic_expand),
+            contentDescription = null,
+            Modifier.size(20.dp).rotate(if (expanded) 180f else 0f),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(stringResource(R.string.custom_equalizer))
     }
 }
 

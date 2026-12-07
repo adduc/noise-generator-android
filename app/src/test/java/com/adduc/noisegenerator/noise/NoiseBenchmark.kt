@@ -15,24 +15,38 @@ private const val FRAMES = 4096
  * This runs on the desktop JVM, so compare runs with each other, not with a phone.
  */
 class NoiseBenchmark {
+    /** A color: the longest filter is a steep slope's (brown's). */
     @Test
-    fun steadyPlayback() = time("steady") { renderer, buffer, _ ->
+    fun steadyColor() = time("brown", Preset.BROWN.setting) { renderer, buffer, _ ->
         renderer.render(buffer, 1f)
     }
 
-    /** The worst case: a slider moving every block, so every gain is gliding. */
+    @Test
+    fun steadyCustomEq() = time("custom EQ", Setting.of(Sound.Custom, Preset.PINK.bandDb())) { renderer, buffer, _ ->
+        renderer.render(buffer, 1f)
+    }
+
+    /** The worst case for the EQ: a slider moving every block, so every gain is gliding. */
     @Test
     fun sliderDrag() {
         val pink = Preset.PINK.bandDb()
         val brown = Preset.BROWN.bandDb()
-        time("slider drag") { renderer, buffer, block ->
+        time("slider drag", Setting.of(Sound.Custom, pink)) { renderer, buffer, block ->
             renderer.setBandDb(if (block % 2 == 0) pink else brown)
             renderer.render(buffer, 1f)
         }
     }
 
-    private fun time(name: String, render: (NoiseRenderer, FloatArray, Int) -> Unit) {
-        val renderer = NoiseRenderer(SAMPLE_RATE.toFloat(), Preset.PINK.bandDb(), FRAMES)
+    /** The worst case for colors: switching every block, so every block warms up and crossfades. */
+    @Test
+    fun toneDrag() = time("tone drag", Preset.PINK.setting) { renderer, buffer, block ->
+        renderer.setSound(Sound.Tone(if (block % 2 == 0) -3f else -4f))
+        renderer.render(buffer, 1f)
+    }
+
+    private fun time(name: String, setting: Setting, render: (NoiseRenderer, FloatArray, Int) -> Unit) {
+        val bank = SoundBank(SAMPLE_RATE.toFloat()).apply { designAll() }
+        val renderer = NoiseRenderer(SAMPLE_RATE.toFloat(), setting.sound, setting.bandDb, FRAMES, bank)
         val buffer = FloatArray(FRAMES * CHANNELS)
         val blocksPerSecond = SAMPLE_RATE / FRAMES.toDouble()
         var block = 0
